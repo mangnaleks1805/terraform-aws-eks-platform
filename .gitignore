@@ -1,0 +1,22 @@
+# Local state & cache
+.terraform/
+.terraform/*
+*.tfstate
+*.tfstate.*
+crash.log
+crash.*.log
+
+# Sensitive variable files
+*.tfvars
+!*.tfvars.example
+*.tfvars.json
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
