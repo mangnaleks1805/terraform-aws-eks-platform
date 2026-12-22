@@ -1,0 +1,5 @@
+aws_region         = "ap-south-1"
+project_name       = "platform"
+environment        = "dev"
+cluster_version    = "1.36"
+single_nat_gateway = true

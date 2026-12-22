@@ -1,4 +1,4 @@
-name: Terraform CI & Security Scan
+name: Terraform CI & Trivy Scan
 
 on:
   pull_request:
@@ -8,16 +8,11 @@ on:
 
 permissions:
   contents: read
-  security-events: write
 
 jobs:
   validate:
     name: Format, Validate & Trivy IaC Scan
     runs-on: ubuntu-latest
-
-    strategy:
-      matrix:
-        env: [dev, prod]
 
     steps:
       - name: Checkout code
@@ -26,24 +21,22 @@ jobs:
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
         with:
-          terraform_version: "1.9.8"
+          terraform_version: "1.11.4"
 
       - name: Terraform Format Check
         run: terraform fmt -check -recursive
 
-      - name: Terraform Init (no backend)
-        working-directory: environments/${{ matrix.env }}
+      - name: Terraform Init (backend disabled)
         run: terraform init -backend=false
 
       - name: Terraform Validate
-        working-directory: environments/${{ matrix.env }}
         run: terraform validate
 
       - name: Run Trivy IaC Misconfiguration Scan
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: config
-          scan-ref: environments/${{ matrix.env }}
+          scan-ref: .
           format: table
-          exit-code: "0"
+          exit-code: "1"
           severity: CRITICAL,HIGH

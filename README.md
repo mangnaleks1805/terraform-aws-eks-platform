@@ -1,67 +1,39 @@
-# Terraform AWS EKS Multi-Environment Platform
+# Terraform AWS EKS Platform
 
-Production-style, modular **Infrastructure as Code (IaC)** repository for provisioning a multi-AZ AWS platform (`VPC` + `EKS` + `RDS`) across `dev` and `prod` environments with **S3 + DynamoDB remote state locking**, **IAM Roles for Service Accounts (IRSA)**, **FinOps cost controls**, and automated **GitHub Actions + Trivy** security validation.
+Minimal single-root **Terraform** project defining an AWS **VPC** (public/private subnets, IGW, NAT Gateway) and a private **Amazon EKS** cluster (`1.36`) with one private managed node group.
 
-## Architecture Overview
-
-```mermaid
-flowchart TB
-    GHA["GitHub Actions CI (fmt, validate, Trivy IaC Scan)"] --> TF["Terraform Modules"]
-    TF --> State["S3 Remote State + DynamoDB Lock"]
-    TF --> VPC["VPC Module (Multi-AZ Public & Private Subnets, IGW, NAT)"]
-    VPC --> EKS["EKS Module (Control Plane, OIDC/IRSA, On-Demand + Spot Node Groups)"]
-    VPC --> RDS["RDS Module (Encrypted PostgreSQL in Private Subnets)"]
-```
-
-## Repository Structure
+## Architecture
 
 ```text
-.
-├── .github/workflows/
-│   └── terraform-ci.yml      # Automated fmt, validate, and Trivy IaC scan
-├── bootstrap/
-│   └── main.tf               # S3 bucket + DynamoDB table for remote state
-├── environments/
-│   ├── dev/                  # Cost-optimized (single NAT, Spot nodes)
-│   └── prod/                 # High-availability (multi-AZ NAT, Multi-AZ RDS)
-└── modules/
-    ├── vpc/                  # VPC, subnets, IGW, NAT gateways, route tables, flow logs
-    ├── eks/                  # EKS cluster, KMS secret encryption, OIDC, node groups
-    └── rds/                  # Private PostgreSQL RDS, SG, parameter group
+Root Stack (main.tf)
+  ├── modules/vpc -> Multi-AZ VPC, 2 public subnets (IGW + NAT), 2 private subnets (EKS nodes)
+  └── modules/eks -> Private-only EKS endpoint (1.36, KMS secret encryption) + 1 private ON_DEMAND node group
 ```
 
-## Key Engineering Highlights
+## Status (Tested vs. Untested)
 
-* **Environment Isolation & Cost Optimization (FinOps)**:
-  * `dev` uses a single NAT Gateway (`single_nat_gateway = true`) and `SPOT` EKS worker nodes to reduce non-prod cloud spend.
-  * `prod` uses per-AZ NAT Gateways (`single_nat_gateway = false`), Multi-AZ RDS, and `ON_DEMAND` + `SPOT` mixed node groups.
-* **Security & Compliance**:
-  * Remote state encrypted at rest in S3 with public access blocked and DynamoDB state locking.
-  * EKS Kubernetes Secrets encrypted with a dedicated customer-managed KMS key.
-  * OIDC provider enabled on EKS for least-privilege IAM Roles for Service Accounts (IRSA).
-  * RDS deployed strictly in private subnets with ingress restricted to the EKS node security group.
-  * Automated **Trivy** IaC misconfiguration scanning in GitHub Actions on every pull request.
+* **Local syntax & static security checks (passed):** `terraform fmt -check -recursive`, `terraform init -backend=false`, `terraform validate`, and `trivy config --severity CRITICAL,HIGH --exit-code 1 .` (0 findings, no `.trivyignore` or blanket suppressions).
+* **Live AWS `plan` / `apply` (NOT run):** `terraform fmt`, `init -backend=false`, `validate`, and `trivy config` only check HCL formatting, provider schema validity, and static misconfigurations—they do **not** call AWS APIs or prove live provisioning. No AWS credentials were used and no cloud resources were planned or created.
+* **EKS Version & Region Note:** Defaults to Kubernetes `1.36` in `ap-south-1` (Mumbai). Standard EKS `1.36` support is documented for general AWS regions (unverified via live AWS CLI here); confirm availability in your chosen target region before running `plan`/`apply`.
+* **Private Endpoint Access Limitation:** `modules/eks/main.tf` sets `endpoint_private_access = true` and `endpoint_public_access = false` to avoid exposing the Kubernetes API to the public internet. As a result, `kubectl` and external CI runners cannot reach the API server directly over the internet and must connect from inside the VPC (e.g., VPN, Direct Connect, or a VPC-internal runner/bastion).
+* **Remote State Extension (`backend.tf`):** Commented `backend "s3"` shows Terraform `>= 1.10` native S3 lockfiles (`use_lockfile = true`, `encrypt = true`) without provisioning an S3 bucket.
 
-## Quick Start
+## Prerequisites
 
-### 1. Bootstrap Remote State (One-Time)
+* Terraform `>= 1.10.0`
+* Trivy `>= 0.50`
+* AWS credentials (only if running `plan`/`apply` against an AWS account)
+
+## Safe Local Verification (No AWS Calls)
+
 ```bash
-cd bootstrap
-terraform init
-terraform apply -var="state_bucket_name=<unique-tf-state-bucket>"
+terraform fmt -check -recursive
+terraform init -backend=false
+terraform validate
+trivy config --severity CRITICAL,HIGH --exit-code 1 .
 ```
 
-### 2. Deploy an Environment (`dev` or `prod`)
-```bash
-cd environments/dev
-cp terraform.tfvars.example terraform.tfvars
-# Update backend.tf with your state bucket name
-terraform init
-terraform plan
-terraform apply
-```
+## Troubleshooting
 
-### 3. Configure `kubectl`
-```bash
-aws eks update-kubeconfig --region ap-south-1 --name $(terraform output -raw cluster_name)
-```
+* **`Error: Backend initialization required`:** Use `terraform init -backend=false` for offline syntax validation, or uncomment `backend "s3"` in `backend.tf` with an existing S3 bucket before `terraform init`.
+* **Cannot connect to EKS API with `kubectl`:** Expected when `endpoint_public_access = false`; connect from inside the VPC before running `aws eks update-kubeconfig`.

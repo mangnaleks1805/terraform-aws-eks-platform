@@ -27,14 +27,15 @@ resource "aws_iam_role_policy_attachment" "cluster_policy" {
 
 resource "aws_security_group" "cluster" {
   name        = "${var.cluster_name}-cluster-sg"
-  description = "Security group for EKS control plane"
+  description = "Security group for EKS control plane VPC communication"
   vpc_id      = var.vpc_id
 
   egress {
+    description = "Allow control plane egress only within VPC CIDR"
     from_port   = 0
     to_port     = 0
     protocol    = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
+    cidr_blocks = [var.vpc_cidr]
   }
 
   tags = merge(var.tags, {
@@ -51,8 +52,7 @@ resource "aws_eks_cluster" "this" {
     subnet_ids              = var.private_subnet_ids
     security_group_ids      = [aws_security_group.cluster.id]
     endpoint_private_access = true
-    endpoint_public_access  = true
-    public_access_cidrs     = var.public_access_cidrs
+    endpoint_public_access  = false
   }
 
   encryption_config {
@@ -67,17 +67,6 @@ resource "aws_eks_cluster" "this" {
   tags = var.tags
 
   depends_on = [aws_iam_role_policy_attachment.cluster_policy]
-}
-
-data "tls_certificate" "oidc" {
-  url = aws_eks_cluster.this.identity[0].oidc[0].issuer
-}
-
-resource "aws_iam_openid_connect_provider" "this" {
-  client_id_list  = ["sts.amazonaws.com"]
-  thumbprint_list = [data.tls_certificate.oidc.certificates[0].sha1_fingerprint]
-  url             = aws_eks_cluster.this.identity[0].oidc[0].issuer
-  tags            = var.tags
 }
 
 resource "aws_iam_role" "nodes" {
@@ -116,7 +105,7 @@ resource "aws_eks_node_group" "this" {
   node_role_arn   = aws_iam_role.nodes.arn
   subnet_ids      = var.private_subnet_ids
   instance_types  = var.node_instance_types
-  capacity_type   = var.capacity_type
+  capacity_type   = "ON_DEMAND"
 
   scaling_config {
     desired_size = var.desired_size
